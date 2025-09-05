@@ -84,3 +84,45 @@ export interface AIModelResponse {
 
 // API Response Union Type
 export type ApiResponse = GenerateOutfitResponse | ApiError;
+
+// Frontend-specific interfaces for API integration
+export type GenerationState = 'idle' | 'loading' | 'success' | 'error';
+
+export interface GeneratedResult {
+  imageUrl: string;
+  imageBase64?: string;
+  description?: string;
+  processingTime: number;
+  generatedAt: Date;
+  metadata?: {
+    modelUsed: string;
+    promptVersion: string;
+    originalImages: {
+      personImageName: string;
+      clothingImageName: string;
+    };
+  };
+}
+
+export interface ErrorState {
+  message: string;
+  code: string;
+  status: number;
+  details?: string;
+  isRetryable: boolean;
+  timestamp: Date;
+}
+
+export interface DownloadOptions {
+  format: 'png' | 'jpeg';
+  quality?: number; // For JPEG format (0-1)
+  filename?: string;
+}
+
+export type ResponsiveBreakpoints = {
+  sm: '640px';
+  md: '768px';
+  lg: '1024px';
+  xl: '1280px';
+  '2xl': '1536px';
+};

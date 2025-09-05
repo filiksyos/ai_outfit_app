@@ -1,5 +1,14 @@
 // Utility functions for AI outfit generation
-import { SupportedImageTypes, FileValidationError } from '@/types';
+import { 
+  SupportedImageTypes, 
+  FileValidationError, 
+  UploadedImage, 
+  ApiResponse, 
+  GenerateOutfitResponse, 
+  GeneratedResult,
+  DownloadOptions,
+  ErrorState
+} from '@/types';
 
 // Maximum file size for image uploads (5MB)
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
@@ -232,4 +241,329 @@ export const formatFileSize = (bytes: number): string => {
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+};
+
+// API Integration Utilities
+
+/**
+ * Create FormData from UploadedImage objects for API calls
+ * @param personImage - The uploaded person image
+ * @param clothingImage - The uploaded clothing image
+ * @returns FormData object ready for API submission
+ */
+export const createFormDataFromImages = (
+  personImage: UploadedImage,
+  clothingImage: UploadedImage
+): FormData => {
+  const formData = new FormData();
+  formData.append('personImage', personImage.file);
+  formData.append('clothingImage', clothingImage.file);
+  return formData;
+};
+
+/**
+ * Call the generate outfit API endpoint
+ * @param personImage - The uploaded person image
+ * @param clothingImage - The uploaded clothing image
+ * @returns Promise resolving to API response
+ */
+export const callGenerateOutfitAPI = async (
+  personImage: UploadedImage,
+  clothingImage: UploadedImage
+): Promise<ApiResponse> => {
+  try {
+    const formData = createFormDataFromImages(personImage, clothingImage);
+    
+    const response = await fetch('/api/generate-outfit', {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(
+        errorData?.error?.message || 
+        `HTTP ${response.status}: ${response.statusText}`
+      );
+    }
+
+    const data = await response.json();
+    return validateApiResponse(data);
+  } catch (error) {
+    const errorDetails = handleApiError(error);
+    return {
+      success: false,
+      error: {
+        message: errorDetails.message,
+        code: errorDetails.code,
+        status: errorDetails.status,
+        details: error instanceof Error ? error.message : 'Unknown error'
+      }
+    };
+  }
+};
+
+/**
+ * Validate API response structure and handle edge cases
+ * @param response - Raw response from API
+ * @returns Validated API response
+ */
+export const validateApiResponse = (response: any): ApiResponse => {
+  if (!response || typeof response !== 'object') {
+    return {
+      success: false,
+      error: {
+        message: 'Invalid response format from API',
+        code: 'INVALID_RESPONSE',
+        status: 500
+      }
+    };
+  }
+
+  if (response.success === false) {
+    return response as ApiResponse;
+  }
+
+  if (response.success === true && response.data) {
+    // Validate required fields in success response
+    const { data } = response;
+    if (!data.generatedImageUrl && !data.generatedImageBase64) {
+      return {
+        success: false,
+        error: {
+          message: 'API response missing generated image data',
+          code: 'MISSING_IMAGE_DATA',
+          status: 500
+        }
+      };
+    }
+
+    return response as GenerateOutfitResponse;
+  }
+
+  return {
+    success: false,
+    error: {
+      message: 'Unexpected API response format',
+      code: 'INVALID_RESPONSE',
+      status: 500
+    }
+  };
+};
+
+/**
+ * Format processing time for user display
+ * @param milliseconds - Processing time in milliseconds
+ * @returns Formatted time string
+ */
+export const formatProcessingTime = (milliseconds: number): string => {
+  if (milliseconds < 1000) {
+    return `${milliseconds}ms`;
+  }
+  
+  const seconds = Math.round(milliseconds / 1000);
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+  return `${minutes}m ${remainingSeconds}s`;
+};
+
+/**
+ * Generate meaningful filename for downloaded images
+ * @param prefix - Filename prefix (default: 'ai-outfit')
+ * @param format - Image format
+ * @returns Generated filename with timestamp
+ */
+export const generateFilename = (
+  prefix: string = 'ai-outfit',
+  format: 'png' | 'jpeg' = 'png'
+): string => {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('T')[0];
+  const timeString = new Date().toTimeString().split(' ')[0].replace(/:/g, '-');
+  return `${prefix}-${timestamp}-${timeString}.${format}`;
+};
+
+/**
+ * Download image from URL or base64 data
+ * @param imageUrl - Image URL or data URL
+ * @param options - Download options
+ */
+export const downloadImage = async (
+  imageUrl: string,
+  options: DownloadOptions
+): Promise<void> => {
+  try {
+    let blob: Blob;
+    
+    if (imageUrl.startsWith('data:')) {
+      // Handle base64 data URL
+      const response = await fetch(imageUrl);
+      blob = await response.blob();
+    } else {
+      // Handle regular URL
+      const response = await fetch(imageUrl);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch image: ${response.statusText}`);
+      }
+      blob = await response.blob();
+    }
+
+    // Convert to desired format if needed
+    if (options.format === 'jpeg' && blob.type !== 'image/jpeg') {
+      blob = await convertBlobToFormat(blob, 'image/jpeg', options.quality);
+    } else if (options.format === 'png' && blob.type !== 'image/png') {
+      blob = await convertBlobToFormat(blob, 'image/png');
+    }
+
+    // Create download link
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = options.filename || generateFilename('ai-outfit', options.format);
+    
+    // Trigger download
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    
+    // Clean up
+    URL.revokeObjectURL(downloadUrl);
+  } catch (error) {
+    handleDownloadError(error, options);
+  }
+};
+
+/**
+ * Convert blob to specified format
+ * @param blob - Original blob
+ * @param mimeType - Target MIME type
+ * @param quality - Quality for JPEG (0-1)
+ * @returns Converted blob
+ */
+const convertBlobToFormat = async (
+  blob: Blob,
+  mimeType: string,
+  quality?: number
+): Promise<Blob> => {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const img = new Image();
+
+    img.onload = () => {
+      canvas.width = img.width;
+      canvas.height = img.height;
+      ctx?.drawImage(img, 0, 0);
+      
+      canvas.toBlob(
+        (convertedBlob) => {
+          if (convertedBlob) {
+            resolve(convertedBlob);
+          } else {
+            reject(new Error('Failed to convert image format'));
+          }
+        },
+        mimeType,
+        quality
+      );
+    };
+
+    img.onerror = () => reject(new Error('Failed to load image for conversion'));
+    img.src = URL.createObjectURL(blob);
+  });
+};
+
+/**
+ * Handle download failures gracefully
+ * @param error - The error that occurred
+ * @param options - Download options for context
+ */
+export const handleDownloadError = (error: unknown, options: DownloadOptions): void => {
+  console.error('Download failed:', error);
+  
+  // You could show a toast notification or trigger a user-facing error here
+  const errorMessage = error instanceof Error 
+    ? error.message 
+    : 'Failed to download image';
+    
+  // For now, we'll just alert the user
+  // In a production app, you might want to use a more sophisticated notification system
+  alert(`Download failed: ${errorMessage}`);
+};
+
+/**
+ * Validate if a string is a valid image URL or data URL
+ * @param url - URL to validate
+ * @returns True if valid image URL
+ */
+export const isValidImageUrl = (url: string): boolean => {
+  if (!url || typeof url !== 'string') {
+    return false;
+  }
+
+  // Check for data URL
+  if (url.startsWith('data:image/')) {
+    return true;
+  }
+
+  // Check for HTTP/HTTPS URL
+  try {
+    const urlObj = new URL(url);
+    return ['http:', 'https:'].includes(urlObj.protocol);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Convert GenerateOutfitResponse to GeneratedResult for frontend use
+ * @param response - API response
+ * @param originalImages - Original uploaded images for metadata
+ * @returns GeneratedResult object
+ */
+export const convertApiResponseToResult = (
+  response: GenerateOutfitResponse,
+  originalImages: {
+    personImage: UploadedImage;
+    clothingImage: UploadedImage;
+  }
+): GeneratedResult => {
+  return {
+    imageUrl: response.data.generatedImageUrl,
+    imageBase64: response.data.generatedImageBase64,
+    description: response.data.description,
+    processingTime: response.data.processingTime,
+    generatedAt: new Date(),
+    metadata: {
+      modelUsed: 'Gemini 2.5 Flash',
+      promptVersion: '1.0',
+      originalImages: {
+        personImageName: originalImages.personImage.name,
+        clothingImageName: originalImages.clothingImage.name
+      }
+    }
+  };
+};
+
+/**
+ * Convert API error response to ErrorState for frontend use
+ * @param response - API error response
+ * @returns ErrorState object
+ */
+export const convertApiErrorToErrorState = (response: any): ErrorState => {
+  const isRetryable = !['INVALID_API_KEY', 'INSUFFICIENT_CREDITS'].includes(
+    response.error?.code || ''
+  );
+
+  return {
+    message: response.error?.message || 'An unknown error occurred',
+    code: response.error?.code || 'UNKNOWN_ERROR',
+    status: response.error?.status || 500,
+    details: response.error?.details,
+    isRetryable,
+    timestamp: new Date()
+  };
 };
