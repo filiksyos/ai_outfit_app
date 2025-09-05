@@ -22,30 +22,22 @@ const SUPPORTED_IMAGE_TYPES: SupportedImageTypes[] = [
 ];
 
 /**
- * Convert a File object to base64 string for AI model input
+ * Convert a File object to base64 string for AI model input (server-side)
  * @param file - The File object to convert
  * @returns Promise resolving to base64 string without data URL prefix
  */
 export const convertFileToBase64 = async (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
+  try {
+    // For server-side environments, use arrayBuffer method which is available in Node.js
+    const arrayBuffer = await file.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    const base64 = buffer.toString('base64');
     
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        // Remove the data URL prefix (e.g., "data:image/jpeg;base64,")
-        const base64 = reader.result.split(',')[1];
-        resolve(base64);
-      } else {
-        reject(new Error('Failed to convert file to base64'));
-      }
-    };
-    
-    reader.onerror = () => {
-      reject(new Error('File reading failed'));
-    };
-    
-    reader.readAsDataURL(file);
-  });
+    return base64;
+  } catch (error) {
+    console.error('Base64 conversion error:', error);
+    throw new Error(`Failed to convert ${file.name} to base64: ${error instanceof Error ? error.message : 'Unknown error'}`);
+  }
 };
 
 /**
@@ -85,37 +77,6 @@ export const validateImageFile = (file: File | null): {
   };
 };
 
-/**
- * Create an appropriate prompt for the AI model to generate outfit visualization
- * @param personImageBase64 - Base64 encoded person image
- * @param clothingImageBase64 - Base64 encoded clothing item image
- * @returns Detailed prompt string for AI model
- */
-export const createOutfitPrompt = (personImageBase64: string, clothingImageBase64: string): string => {
-  return `You are an AI fashion stylist and image compositor. I need you to create a realistic visualization of how a clothing item would look when worn by a person.
-
-TASK:
-- I'm providing two images: one of a person and one of a clothing item
-- Generate a realistic image showing the person wearing the clothing item
-- The result should look natural and professionally styled
-
-REQUIREMENTS:
-1. Maintain the person's pose, body proportions, and facial features exactly
-2. Fit the clothing item naturally on the person's body with proper sizing and draping
-3. Ensure realistic lighting, shadows, and fabric behavior
-4. Keep the background and overall composition intact
-5. Make the clothing look like it naturally belongs on the person
-6. Preserve image quality and details
-
-STYLE GUIDELINES:
-- Realistic photographic style (not cartoon or artistic interpretation)
-- Natural fabric behavior and wrinkles
-- Proper color matching and lighting consistency
-- Professional fashion photography quality
-- Maintain skin tone and lighting of the original person photo
-
-Please generate a high-quality image showing this outfit combination with photorealistic results.`;
-};
 
 /**
  * Handle and standardize API errors for consistent response format
