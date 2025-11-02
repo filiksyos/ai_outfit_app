@@ -10,6 +10,12 @@ import {
   ApiError, 
   ApiResponse 
 } from '@/types';
+import { createClient } from '@/lib/supabase/server';
+import { 
+  uploadImage, 
+  uploadDataUrl, 
+  STORAGE_BUCKETS 
+} from '@/lib/supabase/storage';
 
 // Configuration
 const MODEL_NAME = 'google/gemini-2.5-flash-image-preview';
@@ -153,6 +159,62 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
       return NextResponse.json(error, { status: 400 });
     }
     console.log('✅ Clothing image validated');
+
+    // Initialize Supabase client for storage operations
+    console.log('🔧 Initializing Supabase client...');
+    let supabase;
+    let supabaseEnabled = false;
+    
+    try {
+      supabase = await createClient();
+      supabaseEnabled = true;
+      console.log('✅ Supabase client initialized');
+    } catch (supabaseError) {
+      console.warn('⚠️ Supabase not configured, skipping storage:', supabaseError);
+      // Continue without Supabase - images will only be processed in memory
+    }
+
+    // Upload images to Supabase Storage (if enabled)
+    let personImageStorageUrl: string | undefined;
+    let clothingImageStorageUrl: string | undefined;
+    let personImageStoragePath: string | undefined;
+    let clothingImageStoragePath: string | undefined;
+
+    if (supabaseEnabled && supabase) {
+      console.log('📤 Uploading images to Supabase Storage...');
+      
+      // Upload person image
+      console.log('👤 Uploading person image...');
+      const personUploadResult = await uploadImage(
+        supabase,
+        STORAGE_BUCKETS.PERSON_IMAGES,
+        personImageFile
+      );
+
+      if (personUploadResult.success) {
+        personImageStorageUrl = personUploadResult.publicUrl;
+        personImageStoragePath = personUploadResult.path;
+        console.log('✅ Person image uploaded:', personImageStorageUrl);
+      } else {
+        console.warn('⚠️ Failed to upload person image:', personUploadResult.error);
+      }
+
+      // Upload clothing image
+      console.log('👕 Uploading clothing image...');
+      const clothingUploadResult = await uploadImage(
+        supabase,
+        STORAGE_BUCKETS.CLOTHING_IMAGES,
+        clothingImageFile
+      );
+
+      if (clothingUploadResult.success) {
+        clothingImageStorageUrl = clothingUploadResult.publicUrl;
+        clothingImageStoragePath = clothingUploadResult.path;
+        console.log('✅ Clothing image uploaded:', clothingImageStorageUrl);
+      } else {
+        console.warn('⚠️ Failed to upload clothing image:', clothingUploadResult.error);
+      }
+    }
 
     // Convert images to base64 for AI model input
     console.log('🔄 Converting images to base64...');
@@ -298,7 +360,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
       
       // Get the first generated image
       const firstImage = generatedImages[0];
-      const imageUrl = firstImage.image_url?.url;
+      let imageUrl = firstImage.image_url?.url;
       
       if (!imageUrl) {
         const error: ApiError = {
@@ -325,6 +387,32 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
         }
       }
 
+      // Upload generated image to Supabase Storage (if enabled)
+      let generatedImageStorageUrl: string | undefined;
+      let generatedImageStoragePath: string | undefined;
+
+      if (supabaseEnabled && supabase && imageUrl.startsWith('data:image/')) {
+        console.log('📤 Uploading generated image to Supabase Storage...');
+        
+        const generatedUploadResult = await uploadDataUrl(
+          supabase,
+          STORAGE_BUCKETS.GENERATED_OUTFITS,
+          imageUrl,
+          `generated-outfit-${Date.now()}.png`
+        );
+
+        if (generatedUploadResult.success) {
+          generatedImageStorageUrl = generatedUploadResult.publicUrl;
+          generatedImageStoragePath = generatedUploadResult.path;
+          console.log('✅ Generated image uploaded:', generatedImageStorageUrl);
+          
+          // Use the Supabase URL as the primary image URL
+          imageUrl = generatedImageStorageUrl;
+        } else {
+          console.warn('⚠️ Failed to upload generated image:', generatedUploadResult.error);
+        }
+      }
+
       // Build success response
       const successResponse: GenerateOutfitResponse = {
         success: true,
@@ -332,12 +420,23 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
           generatedImageUrl: imageUrl,
           generatedImageBase64: base64Data,
           description: generatedContent || 'AI-generated outfit visualization',
-          processingTime
+          processingTime,
+          // Include storage URLs if available
+          ...(personImageStorageUrl && { personImageUrl: personImageStorageUrl }),
+          ...(clothingImageStorageUrl && { clothingImageUrl: clothingImageStorageUrl }),
+          ...(personImageStoragePath && { personImagePath: personImageStoragePath }),
+          ...(clothingImageStoragePath && { clothingImagePath: clothingImageStoragePath }),
+          ...(generatedImageStoragePath && { generatedImagePath: generatedImageStoragePath }),
         },
         message: 'Outfit generated successfully'
       };
 
       console.log('✅ Returning successful response with generated image');
+      console.log('📊 Storage URLs included:', {
+        personImage: !!personImageStorageUrl,
+        clothingImage: !!clothingImageStorageUrl,
+        generatedImage: !!generatedImageStorageUrl,
+      });
       return NextResponse.json(successResponse, { status: 200 });
     }
 

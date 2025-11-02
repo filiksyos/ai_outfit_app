@@ -269,7 +269,7 @@ export const callGenerateOutfitAPI = async (
  * @param response - Raw response from API
  * @returns Validated API response
  */
-export const validateApiResponse = (response: any): ApiResponse => {
+export const validateApiResponse = (response: unknown): ApiResponse => {
   if (!response || typeof response !== 'object') {
     return {
       success: false,
@@ -281,13 +281,16 @@ export const validateApiResponse = (response: any): ApiResponse => {
     };
   }
 
-  if (response.success === false) {
+  // Type guard to check response structure
+  const apiResponse = response as { success?: boolean; data?: { generatedImageUrl?: string; generatedImageBase64?: string }; error?: unknown };
+
+  if (apiResponse.success === false) {
     return response as ApiResponse;
   }
 
-  if (response.success === true && response.data) {
+  if (apiResponse.success === true && apiResponse.data) {
     // Validate required fields in success response
-    const { data } = response;
+    const { data } = apiResponse;
     if (!data.generatedImageUrl && !data.generatedImageBase64) {
       return {
         success: false,
@@ -393,7 +396,7 @@ export const downloadImage = async (
     // Clean up
     URL.revokeObjectURL(downloadUrl);
   } catch (error) {
-    handleDownloadError(error, options);
+    handleDownloadError(error);
   }
 };
 
@@ -440,9 +443,8 @@ const convertBlobToFormat = async (
 /**
  * Handle download failures gracefully
  * @param error - The error that occurred
- * @param options - Download options for context
  */
-export const handleDownloadError = (error: unknown, options: DownloadOptions): void => {
+export const handleDownloadError = (error: unknown): void => {
   console.error('Download failed:', error);
   
   // You could show a toast notification or trigger a user-facing error here
@@ -514,16 +516,19 @@ export const convertApiResponseToResult = (
  * @param response - API error response
  * @returns ErrorState object
  */
-export const convertApiErrorToErrorState = (response: any): ErrorState => {
+export const convertApiErrorToErrorState = (response: unknown): ErrorState => {
+  // Type guard to check if response has error property
+  const errorResponse = response as { error?: { code?: string; message?: string; status?: number; details?: string } };
+  
   const isRetryable = !['INVALID_API_KEY', 'INSUFFICIENT_CREDITS'].includes(
-    response.error?.code || ''
+    errorResponse.error?.code || ''
   );
 
   return {
-    message: response.error?.message || 'An unknown error occurred',
-    code: response.error?.code || 'UNKNOWN_ERROR',
-    status: response.error?.status || 500,
-    details: response.error?.details,
+    message: errorResponse.error?.message || 'An unknown error occurred',
+    code: errorResponse.error?.code || 'UNKNOWN_ERROR',
+    status: errorResponse.error?.status || 500,
+    details: errorResponse.error?.details,
     isRetryable,
     timestamp: new Date()
   };
