@@ -126,3 +126,48 @@ export type ResponsiveBreakpoints = {
   xl: '1280px';
   '2xl': '1536px';
 };
+
+// Supabase Storage Types
+
+export interface StoredImage {
+  path: string;
+  publicUrl: string;
+  bucket: string;
+  uploadedAt: Date;
+}
+
+export interface GenerationRecord {
+  id?: string;
+  personImageUrl: string;
+  clothingImageUrl: string;
+  generatedImageUrl: string;
+  personImagePath: string;
+  clothingImagePath: string;
+  generatedImagePath: string;
+  processingTime: number;
+  createdAt: Date;
+  metadata?: {
+    modelUsed: string;
+    promptVersion: string;
+  };
+}
+
+export interface SupabaseStorageError {
+  message: string;
+  statusCode?: string;
+  error?: string;
+}
+
+// Enhanced API Response with Storage URLs
+export interface GenerateOutfitResponseWithStorage extends GenerateOutfitResponse {
+  data: GenerateOutfitResponse['data'] & {
+    personImageUrl?: string;
+    clothingImageUrl?: string;
+    personImagePath?: string;
+    clothingImagePath?: string;
+    generatedImagePath?: string;
+  };
+}
+
+// Re-export Supabase database types
+export type { Database } from './supabase';
